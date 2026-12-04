@@ -15,7 +15,6 @@ export function hardQuotaCode(data) {
   for(const code of [data?.error?.code,data?.error?.type,data?.code,data?.type])if(HARD_QUOTA_CODES.has(code))return code;
   return null;
 }
-export const fallbackStatus=status=>[401,402,403,404,408,429].includes(status)||Number.isInteger(status)&&status>=500&&status<=599;
 export function transientTransport(error) {
   // Native fetch wraps transport errors in cause. Unknown errors, permission,
   // certificate, malformed-URL and abort errors are intentionally not retried.

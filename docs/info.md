@@ -141,7 +141,7 @@ chat-participant-normalization-verification-2026-10-23.md records label preserva
 
 planner-task-storage-verification-2026-10-23.md records catalogue/exact-read boundaries, synthetic/local PostgreSQL checks, hosted query-shape timing and actual release limits.
 
-[Provider routing](provider-routing.md) documents the private ordered URL/key list, fallback boundaries, one shared deadline and per-attempt audit identity. Actual release status remains in the rolling milestone.
+[Model provider setup](provider-routing.md) explains which settings control the provider, model, API endpoint and single private key used by Flock.
 
 [contacts.md](contacts.md) describes the private six-field contact tools, version checks and model-testing boundary.
 
