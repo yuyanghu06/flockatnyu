@@ -116,16 +116,10 @@ export async function createBoundedModelProvider({
     );
   const pins = await hashes(),
     dispatches = [];
-  const configured = config.providers?.length ? config.providers : [config];
-  const endpoints = new Set(
-    configured.map(
-      (entry) =>
-        `${entry.baseUrl.replace(/\/$/, '')}/${entry.provider === 'anthropic' ? 'messages' : 'chat/completions'}`,
-    ),
-  );
+  const endpoint = `${config.baseUrl.replace(/\/$/, '')}/${config.provider === 'anthropic' ? 'messages' : 'chat/completions'}`;
   const guardedFetch = async (url, options) => {
     assert(
-      endpoints.has(String(url)),
+      String(url) === endpoint,
       'Inference adapter may access only an exact configured inference endpoint',
     );
     assert.deepEqual(

@@ -1,14 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { AttachmentError, providerChatMessages } from "../chat/attachments.js";
 import { createAuditLogger } from "../audit/model-audit.js";
-import { abortableDelay, fallbackStatus, hardQuotaCode, retryDelay, transientStatus, transientTransport, untilAborted } from './retry.js';
+import { abortableDelay, hardQuotaCode, retryDelay, transientStatus, transientTransport, untilAborted } from './retry.js';
 import { plannerCacheRequest } from './planner-cache.js';
-// Private routing state cannot be authored by model output or an upstream body.
-const operationBudget=Symbol('operationBudget'),fallbackFailures=new WeakSet();
-const sharedBudget=(config,signal)=>{
-  const timeoutMs=config.timeoutMs||30000;
-  return {combined:AbortSignal.any([signal,AbortSignal.timeout(timeoutMs)].filter(Boolean)),deadline:performance.now()+timeoutMs};
-};
 export class ProviderError extends Error {
   constructor(code = 'provider_unavailable') { super(code); this.code = code; }
 }
@@ -126,7 +120,7 @@ function captureToolDelta(state, index, delta) {
   for (const key of ['id', 'name', 'arguments']) appendOutput(state, key, delta[key], target);
 }
 
-function createSingleProvider(config, { fetchImpl = fetch, audit = createAuditLogger(), retrySleep = abortableDelay, writeDiagnostic=entry=>console.warn(JSON.stringify(entry)) } = {}) {
+export function createProvider(config, { fetchImpl = fetch, audit = createAuditLogger(), retrySleep = abortableDelay, writeDiagnostic=entry=>console.warn(JSON.stringify(entry)) } = {}) {
   const newCall = (operation, context, stream = false) => ({
     callId: randomUUID(), operation, context: context || { agent: 'chat', runId: randomUUID() }, stream,
     status: 'cancelled', usage: emptyUsage(), output: {}, responseId: null,
@@ -159,7 +153,6 @@ function createSingleProvider(config, { fetchImpl = fetch, audit = createAuditLo
   const failCall = (state, error, signal, combined) => {
     const safe = signal?.aborted ? new ProviderError('aborted') : combined?.aborted ? new ProviderError('provider_unavailable')
       : error instanceof ProviderError ? error : new ProviderError('provider_unavailable');
-    fallbackFailures.delete(safe); // Only the current dispatch can grant routing after normalization.
     state.status = safe.code === 'aborted' ? 'aborted' : 'failed'; state.errorCode = safe.code;
     if(safe.diagnostics&&responseFailureReasons.has(safe.diagnostics.reason)) {
       state.output.diagnostics=safe.diagnostics;
@@ -174,7 +167,13 @@ function createSingleProvider(config, { fetchImpl = fetch, audit = createAuditLo
     state.httpStatus = response.status;
     state.providerRequestId = response.headers.get('x-request-id') || response.headers.get('request-id');
   };
-  const budget = signal => sharedBudget(config,signal);
+  const budget = signal => {
+    const timeoutMs = config.timeoutMs || 30000;
+    return {
+      combined: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)].filter(Boolean)),
+      deadline: performance.now() + timeoutMs,
+    };
+  };
   const cancelResponse = async (response, signal) => {
     try { await untilAborted(response?.body?.cancel(), signal); }
     catch { /* Discard error bodies; cleanup cannot extend the operation deadline. */ }
@@ -196,7 +195,7 @@ function createSingleProvider(config, { fetchImpl = fetch, audit = createAuditLo
     finally {if(reader){await untilAborted(reader.cancel(),combined).catch(()=>{});reader.releaseLock();}}
   }
   const dispatch = async ({ operation, context, body, signal, combined, deadline, stream = false }) => {
-    // One operation owns one fallback run ID, including every rejected attempt.
+    // One operation owns one run ID, including every retry.
     const callContext = context || { agent: 'chat', runId: randomUUID() };
     const anthropic = config.provider === 'anthropic';
     const init = { method: 'POST', redirect: 'error', signal: combined,
@@ -206,7 +205,7 @@ function createSingleProvider(config, { fetchImpl = fetch, audit = createAuditLo
     for (let attempt = 1; attempt <= 3; attempt++) {
       const state = newCall(operation, callContext, stream);
       await startCall(state);
-      let response, retryable = false, fallbackEligible = false, failure;
+      let response, retryable = false, failure;
       try {
         if (combined.aborted || performance.now() >= deadline) throw new ProviderError(signal?.aborted ? 'aborted' : 'provider_unavailable');
         // Only this fetch rejection is eligible for transport retries. Parsing,
@@ -214,23 +213,19 @@ function createSingleProvider(config, { fetchImpl = fetch, audit = createAuditLo
         try {
           response = await untilAborted(fetchImpl(`${config.baseUrl.replace(/\/$/, '')}/${anthropic ? 'messages' : 'chat/completions'}`, init), combined,
             value => { void cancelResponse(value, combined); });
-        } catch (error) { retryable = transientTransport(error);fallbackEligible=retryable;throw error; }
+        } catch (error) { retryable = transientTransport(error); throw error; }
         noteResponse(state, response);
         if (combined.aborted) { await cancelResponse(response, combined); throw new ProviderError(signal?.aborted ? 'aborted' : 'provider_unavailable'); }
         if (response.ok) return { response, auditState: state };
         state.upstreamErrorCode=response.status===429?await quotaCode(response,combined):null;
         retryable = !state.upstreamErrorCode&&transientStatus(response.status, config.provider);
-        fallbackEligible=fallbackStatus(response.status);
         await cancelResponse(response, combined);
         throw new ProviderError('provider_unavailable');
       } catch (error) { failure = failCall(state, error, signal, combined); }
       await finishCall(state);
       const delay = retryable ? retryDelay(attempt, response?.headers.get('retry-after')) : null;
       if (signal?.aborted) throw new ProviderError('aborted');
-      if (delay === null || combined.aborted || delay >= deadline - performance.now()) {
-        if(fallbackEligible&&!combined.aborted)fallbackFailures.add(failure);
-        throw failure;
-      }
+      if (delay === null || combined.aborted || delay >= deadline - performance.now()) throw failure;
       try { await untilAborted(retrySleep(delay, combined), combined); }
       catch { throw new ProviderError(signal?.aborted ? 'aborted' : 'provider_unavailable'); }
       if (combined.aborted || performance.now() >= deadline) throw new ProviderError(signal?.aborted ? 'aborted' : 'provider_unavailable');
@@ -238,7 +233,7 @@ function createSingleProvider(config, { fetchImpl = fetch, audit = createAuditLo
   };
 
   return {
-    async toolTurn({messages,system,tools,signal,auditContext,maxToolCalls=8,[operationBudget]:suppliedBudget}) {
+    async toolTurn({messages,system,tools,signal,auditContext,maxToolCalls=8}) {
       if (!config.configured) throw new ProviderError('not_configured');
       const anthropic=config.provider==='anthropic';
       if (!Number.isInteger(maxToolCalls)||maxToolCalls<1||maxToolCalls>16||!Array.isArray(messages)||!Array.isArray(tools)||tools.length>64||typeof system!=='string') throw new ProviderError('invalid_provider_request');
@@ -273,7 +268,7 @@ function createSingleProvider(config, { fetchImpl = fetch, audit = createAuditLo
       const cache = plannerCacheRequest({config,auditContext,system,messages:native,tools:definitions});
       if(cache)Object.assign(body,cache);
       if(Buffer.byteLength(JSON.stringify(body))>350000) throw new ProviderError('invalid_provider_request');
-      const { combined, deadline } = suppliedBudget??budget(signal);
+      const { combined, deadline } = budget(signal);
       const { response, auditState } = await dispatch({ operation: 'toolTurn', context: auditContext, body, signal, combined, deadline });
       let reader;
       const cancel=()=>{void reader?.cancel().catch(()=>{});};
@@ -313,7 +308,7 @@ function createSingleProvider(config, { fetchImpl = fetch, audit = createAuditLo
       } catch(e) {throw failCall(auditState,e,signal,combined);}
       finally {combined.removeEventListener('abort',cancel);try {if(reader){await untilAborted(reader.cancel(),combined).catch(()=>{});reader.releaseLock();}} finally {await finishCall(auditState);}}
     },
-    async planTools({ messages, system, tools, signal, auditContext,[operationBudget]:suppliedBudget }) {
+    async planTools({ messages, system, tools, signal, auditContext }) {
       if (!config.configured) throw new ProviderError('not_configured');
       const anthropic = config.provider === 'anthropic';
       let nativeMessages;
@@ -328,7 +323,7 @@ function createSingleProvider(config, { fetchImpl = fetch, audit = createAuditLo
           // Answer streaming retains the configured model's default reasoning.
           ...(['gpt-6-luna', 'gpt-6-sol'].includes(config.model) && config.baseUrl.replace(/\/$/, '') === 'https://api.openai.com/v1'
             ? { reasoning_effort: 'none' } : {}) };
-      const { combined, deadline } = suppliedBudget??budget(signal);
+      const { combined, deadline } = budget(signal);
       const { response, auditState } = await dispatch({ operation: 'planTools', context: auditContext, body, signal, combined, deadline });
       try {
         if (!response.body) throw new ProviderError('provider_unavailable');
@@ -363,7 +358,7 @@ function createSingleProvider(config, { fetchImpl = fetch, audit = createAuditLo
       } catch (error) { throw failCall(auditState, error, signal, combined); }
       finally { await finishCall(auditState); }
     },
-    async *stream({ messages, system, signal, auditContext,[operationBudget]:suppliedBudget }) {
+    async *stream({ messages, system, signal, auditContext }) {
       if (!config.configured) throw new ProviderError('not_configured');
       const anthropic = config.provider === 'anthropic';
       let nativeMessages;
@@ -371,7 +366,7 @@ function createSingleProvider(config, { fetchImpl = fetch, audit = createAuditLo
       const body = anthropic
         ? { model: config.model, system, messages: nativeMessages, max_tokens: 2048, stream: true }
         : { model: config.model, messages: [{ role: 'system', content: system }, ...nativeMessages], stream: true, store: false, stream_options: { include_usage: true } };
-      const { combined, deadline } = suppliedBudget??budget(signal);
+      const { combined, deadline } = budget(signal);
       const { response, auditState } = await dispatch({ operation: 'stream', context: auditContext, body, signal, combined, deadline, stream: true });
       try {
         if (!response.headers.get('content-type')?.includes('text/event-stream')) {
@@ -448,29 +443,4 @@ function createSingleProvider(config, { fetchImpl = fetch, audit = createAuditLo
       }
     },
   };
-}
-
-export function createProvider(config,dependencies={}) {
-  if(!Array.isArray(config.providers))return createSingleProvider(config,dependencies);
-  const adapters=config.providers.map(entry=>createSingleProvider({...config,...entry,configured:config.configured},dependencies));
-  const prepare=args=>{
-    if(!config.configured||!adapters.length)throw new ProviderError('not_configured');
-    return {...args,auditContext:args.auditContext||{agent:'chat',runId:randomUUID()},[operationBudget]:sharedBudget(config,args.signal)};
-  };
-  const canAdvance=(error,args)=>fallbackFailures.has(error)&&!args[operationBudget].combined.aborted
-    &&performance.now()<args[operationBudget].deadline;
-  const routed=operation=>async request=>{
-    const args=prepare(request);
-    for(let index=0;index<adapters.length;index++) {
-      try{return await adapters[index][operation](args);}
-      catch(error){if(index===adapters.length-1||!canAdvance(error,args))throw error;}
-    }
-  };
-  return {toolTurn:routed('toolTurn'),planTools:routed('planTools'),async *stream(request){
-    const args=prepare(request);
-    for(let index=0;index<adapters.length;index++) {
-      try{yield* adapters[index].stream(args);return;}
-      catch(error){if(index===adapters.length-1||!canAdvance(error,args))throw error;}
-    }
-  }};
 }
