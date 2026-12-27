@@ -76,7 +76,7 @@ Collector packaging admits only four reviewed root-level shared modules (source 
 
 The runtime deployment preparer follows only reachable server, tools and server-only `src/api` JavaScript. Browser source is denied even when a server file tries to import it. The web Docker image copies and syntax-checks `src/api`; the worker does not package these website-only handlers.
 
-Quality commands use `check-file-limits.mjs`, `run-tests.mjs` and `browser-smoke.mjs`. `release-packages.mjs` prepares five source-only commit-labelled archives after checks. See `docs/ci-cd.md`; these scripts do not deploy or call business providers.
+Quality commands use `check-file-limits.mjs`, `run-tests.mjs` and `browser-smoke.mjs`. `release-packages.mjs` prepares six source-only commit-labelled archives after checks. See `docs/ci-cd.md`; these scripts do not deploy or call business providers.
 
 The opt-in prompt verification script tracks every extracted chat implementation
 file, not just its facade. It still requires explicit live-model opt-in; this
@@ -87,3 +87,5 @@ cleanup did not make inference or business-service calls.
 `marketing-events.mjs` (`npm run marketing:events`, optional `--days N` and `--json`) prints the confirmed upcoming club Calendar events the marketing tools use. It is read-only: it lists events through the existing club Calendar OAuth client and writes nothing to Google or the database.
 
 `register-marketing-commands.mjs` (`npm run marketing:register -- event-info event-details`, add `--dry-run` to print without sending) registers the named marketing slash commands in the configured guild one at a time through Discord's single-command endpoint. It never uses the bulk-replace endpoint, so the application's other commands are left as they are.
+
+`prepare-daily-smoke-deploy.mjs` copies only the four Node modules, Dockerfile and Railway schedule from `deployment/daily-smoke` into a new temporary directory. It makes no requests and includes no credentials.

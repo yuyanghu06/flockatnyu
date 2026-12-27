@@ -18,6 +18,7 @@ export default [
       'server/**/*.js',
       'tools/**/*.js',
       'scripts/**/*.mjs',
+      'deployment/daily-smoke/*.mjs',
       'tests/**/*.mjs',
       '*.js',
     ],

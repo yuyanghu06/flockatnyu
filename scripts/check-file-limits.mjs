@@ -9,7 +9,11 @@ const files = [
       encoding: 'utf8',
     }).split('\0'),
   ),
-].filter((file) => /^(?:(?:src|server|tools|scripts|tests)\/.*|[^/]+)\.(?:js|mjs|css)$/.test(file));
+].filter((file) =>
+  /^(?:(?:src|server|tools|scripts|tests|deployment\/daily-smoke)\/.*|[^/]+)\.(?:js|mjs|css)$/.test(
+    file,
+  ),
+);
 const problems = [];
 const seen = new Set();
 let checked = 0;
