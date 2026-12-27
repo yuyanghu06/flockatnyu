@@ -65,6 +65,30 @@ function safeReason(error) {
   return 'check_failed';
 }
 
+// The cron process can exit as soon as the bot accepts the log. The bot owns
+// delivery and records the outcome independently of these health checks.
+async function reportToDiscord(lines, { env, fetchImpl, write }) {
+  const secret = env.DAILY_SMOKE_SECRET;
+  if (!env.RAILWAY_ENVIRONMENT_ID || !secret || secret.length < 32) return;
+  let status = 'failed';
+  try {
+    const response = await fetchImpl(
+      'http://discord-archive.railway.internal:3003/internal/daily-smoke',
+      {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/x-ndjson' },
+        body: lines.join('\n'),
+        redirect: 'error',
+        signal: AbortSignal.timeout(5_000),
+      },
+    );
+    if (response.status === 202) status = 'accepted';
+  } catch {
+    // Keep the check totals and exit code even if the bot is unreachable.
+  }
+  write(JSON.stringify({ event: 'flock_smoke_discord', status }));
+}
+
 export async function runDailySmoke({
   env = process.env,
   fetchImpl = globalThis.fetch,
@@ -72,6 +96,12 @@ export async function runDailySmoke({
   write = console.log,
 } = {}) {
   const counts = { pass: 0, fail: 0, unverified: 0 };
+  const lines = [];
+  function record(event) {
+    const line = JSON.stringify(event);
+    lines.push(line);
+    write(line);
+  }
   async function check(name, run) {
     const start = Date.now();
     let result = 'pass',
@@ -87,15 +117,14 @@ export async function runDailySmoke({
       result = reason === 'login_required' ? 'unverified' : 'fail';
     }
     counts[result]++;
-    write(
-      JSON.stringify({ event: 'flock_smoke', check: name, result, reason, ms: Date.now() - start }),
-    );
+    record({ event: 'flock_smoke', check: name, result, reason, ms: Date.now() - start });
   }
   await Promise.all([
     checkWeb({ check, fetchImpl, password: env.SITE_ACCESS_PASSWORD }),
     checkServices({ check, fetchImpl, env, now }),
   ]);
-  write(JSON.stringify({ event: 'flock_smoke_done', ...counts }));
+  record({ event: 'flock_smoke_done', ...counts });
+  await reportToDiscord(lines, { env, fetchImpl, write });
   return counts;
 }
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

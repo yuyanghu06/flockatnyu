@@ -26,6 +26,14 @@ The policy table forces RLS and remains service-only. Trusted chat and update-ag
 
 `live-summary-utils.js` holds pure UTF-8 chunking used by the request-memory summarizer. No archive or vector provider remains in production source. Metadata management remains in `cli.js`; hourly/event-triggered metadata refresh in the listener replaces the old daily Railway discovery job. Migration020 records explicit manual disables in existing channel JSONB so discovery cannot re-enable them.
 
+## Daily check logs
+
+After the scheduled checks finish, `event-cli.js` accepts `POST /internal/daily-smoke` on the collector's existing private listener. `smoke-report.js` checks a dedicated secret, rejects browser origins and accepts up to 16 KiB of compact JSON lines. It checks the names, results, reason codes, elapsed times and final counts. Keep its allowed check names in sync with the daily job.
+
+The job receives HTTP 202 when the bot accepts the report. The bot then checks that the configured text channel belongs to its Discord server and posts the original lines in order, splitting at line boundaries. Mentions are disabled. The caller cannot choose a destination. Regular chat replies still require a reply target.
+
+Check the collector logs for `daily_smoke_sent` and the message count, or `daily_smoke_failed`. Delivery runs in memory. A failure or restart can leave a partial report, and the bot does not replay it.
+
 ## Chat routing and leadership privacy
 
 `channel-scope.js` maps the verified eboard/team category IDs to default eboard, general fallback and explicit-request team scopes. Live chat reads receive only the current user's text; source text/history cannot authorize teams. The server-built Discord chat principal additionally permits implicit reads from its exact invoking team destination; a trusted transport marker and invoking channel ID are required, and thread parents/sibling teams receive no implicit opt-in. Website, named requests and stateless HTTP tools retain their existing team gates; negative/exclusion clauses cannot opt in. Automation retains its independent eligible source scope. Shared live policy excludes leadership-team and all descendants; defaults include its ID. Policy changes require a completed metadata-only discovery refresh before catalogue reads resume.

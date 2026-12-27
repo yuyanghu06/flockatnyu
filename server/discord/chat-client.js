@@ -24,6 +24,10 @@ export function createDiscordChatClient({config, rest} = {}) {
     return {content, allowed_mentions: discordNoMentions};
   };
   return Object.freeze({configured,
+    async postChannelMessage({channelId, content, signal} = {}) {
+      channel(channelId);
+      return request('post', `/channels/${channelId}/messages`, {signal, body: contentBody(content)});
+    },
     async sendMessage({channelId, content, replyTo, signal} = {}) {
       channel(channelId);
       if (!snowflake(replyTo)) throw fail('invalid_reference');

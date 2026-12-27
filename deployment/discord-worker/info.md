@@ -41,6 +41,12 @@ The reachable metadata-refresh.js helper resumes incomplete guarded discovery ge
 
 Docker copies the whole sanitized server tree from the generated context, including reviewed shared root modules, rather than omitting modules outside the service subfolder. The static packager still controls exact inclusion.
 
+## Daily check logs
+
+Set `DAILY_SMOKE_CHANNEL_ID` on `discord-events` to one text channel in the configured server. Give the bot permission to view the channel and send messages. Set a dedicated random `DAILY_SMOKE_SECRET` of at least 32 characters and reference it from `daily-smoke`. Keep the Discord bot token on the bot service. Use the existing private listener for `POST /internal/daily-smoke`. No new domain or scheduled service is needed.
+
+Without both settings the report route returns 503 and the collector keeps running. Confirm delivery in the bot logs with `daily_smoke_sent`. HTTP 202 on the sender only confirms acceptance. A `daily_smoke_failed` entry means delivery failed or stopped partway through.
+
 ## Marketing slash commands (not yet enabled)
 
 `MARKETING_INTERACTIONS_ENABLED=true` turns on the marketing interaction
@@ -62,5 +68,4 @@ means nobody. Production values (non-secret Tech@NYU IDs supplied by the user on
 - `MARKETING_ALLOWED_CHANNEL_IDS=1203562092213305370,1203562092213305366`
   (#events-team, #marketing-and-content-team)
 
-For testing, set them to a test role and channel (for example the Eng Leads role
-and #flock-test) instead; no code change is needed.
+For testing, set them to a test role and an authorized test channel.
