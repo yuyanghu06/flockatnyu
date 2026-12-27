@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { ServerResponse } from 'node:http';
+import { Readable } from 'node:stream';
 import test from 'node:test';
+import { createDiscordChatClient } from '../server/discord/chat-client.js';
+import { createSmokeReportHandler } from '../server/discord/smoke-report.js';
 import { runDailySmoke } from '../deployment/daily-smoke/run.mjs';
 import { createSiteAuth, readSiteAuthConfig } from '../server/auth/site-auth.js';
 import { createWebsite } from '../server/web.js';
@@ -148,11 +152,12 @@ async function simulate(override = () => {}, settings = {}) {
   });
   assert.doesNotMatch(lines.join('\n'), /PRIVATE|__Host-tech_session|6c5568f0/);
   const events = lines.map((line) => JSON.parse(line));
+  const delivery = events.at(-1)?.event === 'flock_smoke_discord' ? events.pop() : undefined;
   assert.deepEqual(events.pop(), { event: 'flock_smoke_done', ...counts });
   for (const [status, count] of Object.entries(counts))
     assert.equal(events.filter((e) => e.result === status).length, count);
   const results = Object.fromEntries(events.map((e) => [e.check, e]));
-  return { counts, requests, results };
+  return { counts, requests, results, lines, delivery };
 }
 
 test('daily run signs in and checks read access without sending mail, buying leads or running a model', async () => {
@@ -284,6 +289,7 @@ test('an exposed status route and unsafe login redirect fail without sending the
 test('wrong password blocks private requests and a local run skips the Railway-only host', async () => {
   const { results, requests } = await simulate(undefined, {
     SITE_ACCESS_PASSWORD: 'PRIVATE rejected credential',
+    DAILY_SMOKE_SECRET: reportSettings.DAILY_SMOKE_SECRET,
     RAILWAY_ENVIRONMENT_ID: undefined,
   });
   assert.equal(results.web_private.result, 'pass');
@@ -313,4 +319,156 @@ test('successful HTTP replies still fail on repeated contact pages, incomplete c
   assert.equal(results.contacts_directory.reason, 'repeated_page');
   assert.equal(results.calendar_list.reason, 'incomplete_calendar');
   assert.equal(results.enrichment_results.reason, 'incomplete_enrichment');
+});
+
+const reportUrl = 'http://discord-archive.railway.internal:3003/internal/daily-smoke';
+const reportSettings = { DAILY_SMOKE_SECRET: 'PRIVATE-'.repeat(4) };
+const channelId = '100000000000000001';
+const guildId = '100000000000000002';
+
+// Connect the real sender and receiver entirely in memory. Only Discord's
+// outbound REST calls are simulated, so we also check the actual message body.
+function reportReceiver({
+  beforePost,
+  channels = [{ id: channelId, guild_id: guildId, type: 0 }],
+} = {}) {
+  const config = { configured: true, guildId };
+  const posted = [];
+  const logged = Promise.withResolvers();
+  const client = createDiscordChatClient({
+    config,
+    rest: {
+      get: async () => channels,
+      post: async (path, { body }) => {
+        await beforePost?.();
+        posted.push({ path, body });
+        return { id: String(posted.length) };
+      },
+    },
+  });
+  const handler = createSmokeReportHandler({
+    config,
+    env: { ...reportSettings, DAILY_SMOKE_CHANNEL_ID: channelId },
+    client,
+    log: logged.resolve,
+  });
+  async function receive(request) {
+    const body = Buffer.from(await request.text());
+    const req = Object.assign(Readable.from([body]), {
+      method: request.method,
+      url: new URL(request.url).pathname,
+      headers: { ...Object.fromEntries(request.headers), 'content-length': String(body.length) },
+    });
+    const response = new ServerResponse(req);
+    await handler(req, response);
+    assert.ok(response.writableEnded);
+    return new Response(null, { status: response.statusCode });
+  }
+  return { posted, receive, delivery: logged.promise };
+}
+
+test('Discord gets every safe check and total in order, even when a provider fails', async () => {
+  const release = Promise.withResolvers();
+  const receiver = reportReceiver({ beforePost: () => release.promise });
+  // A rejected site login produces enough unverified results for two posts
+  // even when all the simulated requests complete in under a millisecond.
+  const { counts, requests, results, lines, delivery } = await simulate((path, req) => {
+    if (req.url === reportUrl) return receiver.receive(req.clone());
+    if (path === '/login') return new Response('PRIVATE login error', { status: 403 });
+    if (path.endsWith('/agent_automation_state'))
+      return Response.json([{ expires: String(now - 1) }]);
+  }, reportSettings);
+  assert.deepEqual(counts, { pass: 9, fail: 2, unverified: 13 });
+  assert.equal(results.gmail_watch.reason, 'watch_expired');
+  assert.equal(results.gmail_search.reason, 'login_required');
+  assert.deepEqual(delivery, { event: 'flock_smoke_discord', status: 'accepted' });
+  const reports = requests.filter((req) => req.url === reportUrl);
+  assert.equal(reports.length, 1);
+  const [request] = reports;
+  assert.equal(request.method, 'POST');
+  assert.equal(request.redirect, 'error');
+  assert.equal(request.headers.get('authorization'), 'Bearer ' + reportSettings.DAILY_SMOKE_SECRET);
+  assert.equal(request.headers.get('content-type'), 'application/x-ndjson');
+  assert.ok(
+    requests.every(
+      (req) =>
+        req === request ||
+        !req.headers.get('authorization')?.includes(reportSettings.DAILY_SMOKE_SECRET),
+    ),
+  );
+  const expected = lines.slice(0, -1);
+  assert.equal(await request.text(), expected.join('\n'));
+  assert.equal(receiver.posted.length, 0);
+  release.resolve();
+  const result = await receiver.delivery;
+  assert.deepEqual(result, { status: 'daily_smoke_sent', messages: receiver.posted.length });
+  assert.ok(receiver.posted.length > 1);
+  const delivered = receiver.posted.flatMap(({ path, body }) => {
+    assert.equal(path, '/channels/' + channelId + '/messages');
+    assert.deepEqual(body.allowed_mentions.parse, []);
+    assert.equal(body.message_reference, undefined);
+    assert.ok(body.content.length <= 2000);
+    assert.match(body.content, /^```json\n[\s\S]+\n```$/);
+    return body.content.slice(8, -4).split('\n');
+  });
+  assert.deepEqual(delivered, expected);
+});
+
+test('a refused or unavailable report receiver leaves all health results unchanged', async () => {
+  for (const status of [200, 403, null]) {
+    const { counts, requests, delivery } = await simulate((_, req) => {
+      if (req.url !== reportUrl) return;
+      if (!status) throw new Error('PRIVATE network failure');
+      return new Response('PRIVATE receiver error', { status });
+    }, reportSettings);
+    assert.equal(requests.filter((req) => req.url === reportUrl).length, 1);
+    assert.deepEqual(delivery, { event: 'flock_smoke_discord', status: 'failed' });
+    assert.deepEqual(counts, { pass: 24, fail: 0, unverified: 0 });
+  }
+  const { requests } = await simulate(undefined, { DAILY_SMOKE_SECRET: 'too-short' });
+  assert.ok(requests.every((req) => req.url !== reportUrl));
+});
+
+function reportRequest(lines, secret = reportSettings.DAILY_SMOKE_SECRET) {
+  return new Request(reportUrl, {
+    method: 'POST',
+    headers: { authorization: 'Bearer ' + secret, 'content-type': 'application/x-ndjson' },
+    body: lines.join('\n'),
+  });
+}
+
+test('the report receiver rejects unauthorized traffic and unsafe content', async () => {
+  const { lines } = await simulate();
+  const receiver = reportReceiver();
+  const browserRequest = reportRequest(lines);
+  browserRequest.headers.set('origin', origin);
+  const extra = JSON.stringify({ ...JSON.parse(lines[0]), text: 'PRIVATE @everyone' });
+  for (const request of [
+    browserRequest,
+    reportRequest(lines, 'wrong'.repeat(8)),
+    reportRequest([extra, ...lines.slice(1)]),
+    reportRequest([lines[0].replace(/"check":"[^"]+"/, '"check":"@everyone"'), ...lines.slice(1)]),
+    reportRequest(lines.slice(0, -1)),
+    reportRequest([...lines.slice(0, -1), lines.at(-1).replace('"pass":24', '"pass":23')]),
+  ]) {
+    const { status } = await receiver.receive(request);
+    assert.ok(status >= 400 && status < 500);
+  }
+  assert.deepEqual(receiver.posted, []);
+});
+
+test('Discord failures after acceptance are reported privately without sending elsewhere', async () => {
+  const { lines } = await simulate();
+  for (const receiver of [
+    reportReceiver({
+      beforePost: () => {
+        throw new Error('PRIVATE error');
+      },
+    }),
+    reportReceiver({ channels: [{ id: '99', guild_id: guildId, type: 0 }] }),
+  ]) {
+    assert.equal((await receiver.receive(reportRequest(lines))).status, 202);
+    assert.deepEqual(await receiver.delivery, { status: 'daily_smoke_failed' });
+    assert.deepEqual(receiver.posted, []);
+  }
 });

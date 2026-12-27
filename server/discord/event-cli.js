@@ -11,6 +11,7 @@ import {createDiscordEventState} from './event-state.js';
 import {createDiscordEventListener} from './event-listener.js';
 import {createDiscordGateway} from './gateway.js';
 import {createDiscordChatTransport} from './chat-runtime.js';
+import {createSmokeReportHandler} from './smoke-report.js';
 import {logCollectorDiagnostic} from './collector-diagnostics.js';
 import {createMarketingInteractions} from '../marketing/interactions.js';
 
@@ -65,7 +66,9 @@ export async function runDiscordEvents({args=process.argv.slice(2),env=process.e
     gateway=await createGateway({config,listener,state,refreshMetadata,reconcileMetadata,signal:controller.signal,log,
       ...(chat?{onDispatch:event=>chat.handle(event)}:{}),...(interactions?{onInteraction:event=>interactions.handle(event)}:{}),onFailure:()=>{void stop(true,'collector_failure');}});
     startupStage='server_startup';
+    const smokeReport=createSmokeReportHandler({config,env,log});
     server=createHttpServer((request,response)=>{
+      if(request.url==='/internal/daily-smoke')return smokeReport(request,response);
       if(request.method!=='GET'||request.url!=='/healthz'){response.writeHead(404);response.end();return;}
       const health=gateway.status();response.writeHead(health.status==='ready'?200:503,{'content-type':'application/json'});
       response.end(JSON.stringify({service:'discord-events',...health}));

@@ -155,7 +155,8 @@ test('actual Discord Gateway closure contains event ingestion and excludes retir
     'server/discord/chat-config.js', 'server/discord/chat-delivery.js', 'server/discord/chat-runtime.js',
     'server/discord/client.js', 'server/discord/collector-diagnostics.js', 'server/discord/config.js', 'server/discord/discovery.js',
     'server/discord/event-cli.js', 'server/discord/event-config.js', 'server/discord/event-listener.js',
-    'server/discord/event-state.js', 'server/discord/gateway.js', 'server/discord/interactions.js', 'server/discord/metadata-reconcile.js', 'server/discord/metadata-refresh.js', 'server/discord/request-pacing.js', 'server/discord/store.js',
+    'server/discord/event-state.js', 'server/discord/gateway.js', 'server/discord/interactions.js', 'server/discord/metadata-reconcile.js', 'server/discord/metadata-refresh.js', 'server/discord/request-pacing.js',
+    'server/discord/smoke-report.js', 'server/discord/store.js',
     // Marketing slash commands read the club Calendar through the shared Google client.
     'server/google/calendar-client.js', 'server/google/calendar-config.js', 'server/google/calendar-receipt.js', 'server/google/client.js', 'server/google/config.js', 'server/google/oauth.js',
     'server/map/avatars.js', 'server/map/contracts.js', 'server/map/events.js',

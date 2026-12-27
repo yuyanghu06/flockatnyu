@@ -916,4 +916,4 @@ Planner cost reduction adds realPGlite/private-store retry coverage, direct-prov
 
 Contacts total-count checks extend `contacts-http.test.mjs` and the standard browser smoke flow: all saved contacts remain counted across pages, filters and empty matches; body-free private count reads do not authorize writes; count failure preserves rows; create/delete refresh totals. Browser smoke captures same-row desktop and 320px viewport evidence with synthetic data only.
 
-`daily-smoke.test.mjs` checks the scheduled Railway job using synthetic replies. Standard tests never call production or require live credentials.
+`daily-smoke.test.mjs` runs the scheduled Railway checks with synthetic replies. It passes the exact result lines through the private Discord handler and checks message splitting, restricted delivery, rejected requests and failures. All requests stay in memory. No production credentials or real messages are used.

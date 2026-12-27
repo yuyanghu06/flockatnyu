@@ -35,4 +35,4 @@ project actual Docker COPY contents and import the real web/worker modules with
 networking blocked; package membership and node --check alone do not establish
 that an image contains its dependencies. Cloud rollout receipts stay separate.
 
-[daily-smoke](daily-smoke/info.md) is a separate scheduled check of Flock features and providers. It logs only check outcomes and timings. [Dot's daily review](../docs/dot-railway.md) describes the follow-up log checks.
+[daily-smoke](daily-smoke/info.md) is a separate scheduled check of Flock features and providers. It sends the original check log lines and totals to the Discord bot for posting in one configured channel. [Dot's daily review](../docs/dot-railway.md) describes the follow-up log checks.
