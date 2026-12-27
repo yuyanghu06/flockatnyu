@@ -21,7 +21,7 @@ const env = {
 };
 const configured = { configured: true };
 const readTools = {
-  list_discord_channels: { channels: [{ channelId: '123' }] },
+  list_discord_channels: { channels: [{ channelId: '123', name: 'board-updates' }] },
   search_gmail: { sources: [{ kind: 'gmail', title: 'PRIVATE message' }] },
   search_drive: { status: 'empty', sources: [] },
   list_calendar_events: { calendarContext: { events: [] }, coverage: { complete: true } },
@@ -63,9 +63,14 @@ function contactPage(offset) {
 
 // Use Flock's real password, origin and session checks. All business services
 // reply in memory, and only the read-only tool routes below are available.
-function apiResponse(request) {
+async function apiResponse(request) {
   const { pathname, searchParams } = new URL(request.url);
   const tool = pathname.replace(/^\/api\/tools\//, '');
+  if (tool === 'list_discord_channels' && request.method === 'POST') {
+    const { query = '' } = await request.json();
+    const channels = readTools[tool].channels.filter((item) => item.name.includes(query));
+    return Response.json({ status: 'ready', channels });
+  }
   if (request.method === 'POST' && Object.hasOwn(readTools, tool))
     return Response.json({ status: 'ready', ...readTools[tool] });
   const endpoints = {
@@ -168,6 +173,7 @@ test('daily run signs in and checks read access without sending mail, buying lea
     'web_private',
     'web_login',
     'discord_gateway',
+    'discord_channels',
     'gmail_listener',
     'gmail_watch',
     'enrichment_results',

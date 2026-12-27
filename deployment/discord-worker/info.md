@@ -68,5 +68,4 @@ means nobody. Production values (non-secret Tech@NYU IDs supplied by the user on
 - `MARKETING_ALLOWED_CHANNEL_IDS=1203562092213305370,1203562092213305366`
   (#events-team, #marketing-and-content-team)
 
-For testing, set them to a test role and channel (for example the Eng Leads role
-and #flock-test) instead; no code change is needed.
+For testing, set them to a test role and an authorized test channel.

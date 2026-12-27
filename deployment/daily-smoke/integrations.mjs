@@ -26,8 +26,8 @@ function checkSearch(result, kind) {
 
 export async function checkIntegrations({ check, json }) {
   await check('discord_channels', async () => {
-    // The catalogue verifies live bot permissions, guild and channel metadata.
-    const result = await json('/api/tools/list_discord_channels', { query: 'flock-test' });
+    // Check the ordinary Eboard catalogue independently of the bot's posting channel.
+    const result = await json('/api/tools/list_discord_channels', { scope: 'eboard' });
     expectReady(result);
     if (!Array.isArray(result.channels) || !result.channels.some((channel) => channel?.channelId))
       throw new Error('no_channels');
