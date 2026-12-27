@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile, rm } from 'node:fs/promises';
+import { prepareDailySmokeDeployment } from './prepare-daily-smoke-deploy.mjs';
 import { prepareRuntimeDeployment } from './prepare-runtime-deploy.mjs';
 import { prepareDiscordDeployment } from './prepare-discord-deploy.mjs';
 import { prepareGmailDeployment } from './prepare-gmail-deploy.mjs';
@@ -17,6 +18,7 @@ const services = {
   'discord-events': () => prepareDiscordDeployment(),
   'gmail-events': () => prepareGmailDeployment(),
   'gmail-enrichment': () => prepareGmailEnrichmentDeployment(),
+  'daily-smoke': prepareDailySmokeDeployment,
 };
 const packages = [];
 for (const [service, prepare] of Object.entries(services)) {

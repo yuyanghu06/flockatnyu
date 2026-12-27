@@ -72,7 +72,7 @@ branch protection has been configured.
 ## Release packages and production deployment
 
 The manual **Release packages** workflow only accepts `main`. It reruns quality
-and browser checks, then prepares all five source-only service packages from the
+and browser checks, then prepares all six source-only service packages from the
 same exact commit. The artifact name and `manifest.json` record that commit.
 Packages include reachable reviewed server modules and built frontend assets,
 never local environment files, private logs or browser source in server modules.

@@ -34,3 +34,5 @@ Its direct backend imports need no tools/ directory. Runtime package tests now
 project actual Docker COPY contents and import the real web/worker modules with
 networking blocked; package membership and node --check alone do not establish
 that an image contains its dependencies. Cloud rollout receipts stay separate.
+
+[daily-smoke](daily-smoke/info.md) is a separate scheduled check of Flock features and providers. It logs only check outcomes and timings. [Dot's daily review](../docs/dot-railway.md) describes the follow-up log checks.

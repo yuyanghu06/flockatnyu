@@ -176,3 +176,5 @@ Calendar/Member Plans/planner behavior limitations.
 
 
 `agent-tasks.md` is the user-editable catalogue of common Flock tasks and dated live workflow outcomes. Preserve manually added tasks and stable IDs; the milestone remains authoritative for implementation and release status.
+
+[Daily Railway review](dot-railway.md) is a copyable read-only prompt for Dot. It covers the four current production services, API failures and results from the [daily smoke job](../deployment/daily-smoke/info.md).
